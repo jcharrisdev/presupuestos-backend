@@ -21,6 +21,7 @@ import 'ventas_landing_screen.dart';
 import 'patrimonio_screen.dart';
 import 'objetivos_screen.dart';
 import 'widgets/widgets.dart';
+import 'widgets/mi_cuenta_section.dart';
 import 'widgets/financiero/agregar_gasto_sheet.dart';
 import 'gustitos/gustitos_screen.dart';
 import 'eventos/eventos_screen.dart';
@@ -47,6 +48,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _idx = 0;
   final Set<int> _initializedTabs = {0};
+  int _epoch = 0; // cambia para reconstruir todas las pestañas desde cero
   bool _modoNegocio = false;
   String _periodo = 'mensual'; // 'mensual' | 'quincenal'
   bool _loadingSettings = true;
@@ -88,7 +90,10 @@ class _HomeShellState extends State<HomeShell> {
             firebaseUid: uid,
             onDone: () {
               if (mounted) Navigator.push(context, MaterialPageRoute(
-                builder: (_) => OnboardingScreen(firebaseUid: uid),
+                builder: (_) => OnboardingScreen(
+                  firebaseUid: uid,
+                  onCompleted: _recargarTabs,
+                ),
               ));
             },
           ),
@@ -99,6 +104,14 @@ class _HomeShellState extends State<HomeShell> {
         ));
       }
     });
+  }
+
+  /// Reconstruye las pestañas ya abiertas (tras terminar el onboarding, el Mes
+  /// se había intentado cargar sin ingreso y quedaba en error).
+  void _recargarTabs() {
+    if (!mounted) return;
+    setState(() { _epoch++; });
+    _cargarAlertasCount();
   }
 
   Future<void> _cargarAlertasCount() async {
@@ -147,6 +160,13 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  /// Tras "empezar de cero" / "deshacer": vuelve a evaluar si hay perfil (onboarding) y recarga todo.
+  void _reiniciarApp() {
+    if (!mounted) return;
+    setState(() { _idx = 0; _initializedTabs..clear()..add(0); _epoch++; });
+    _cargarSettings();
+  }
+
   Future<void> _logout() async {
     await AuthService.signOut();
     if (!mounted) return;
@@ -190,6 +210,7 @@ class _HomeShellState extends State<HomeShell> {
         togglingNegocio: _togglingNegocio,
         onToggleNegocio: _toggleNegocio,
         onLogout: _logout,
+        onReiniciado: _reiniciarApp,
         facturasPendientes: _facturasPendientes,
       ),
     ];
@@ -198,7 +219,9 @@ class _HomeShellState extends State<HomeShell> {
       body: IndexedStack(
         index: _idx,
         children: List.generate(screens.length, (i) =>
-          _initializedTabs.contains(i) ? screens[i] : const SizedBox.shrink()),
+          _initializedTabs.contains(i)
+              ? KeyedSubtree(key: ValueKey('tab$i-$_epoch'), child: screens[i])
+              : const SizedBox.shrink()),
       ),
       // MesDetalleScreen (idx 0) ya tiene su propio FAB "Registrar gasto"
       // (ver CLAUDE.md: HomeShell no debe solaparlo). El Tab Estado (idx 1)
@@ -265,9 +288,11 @@ class _MasTab extends StatelessWidget {
   final bool togglingNegocio;
   final ValueChanged<bool> onToggleNegocio;
   final VoidCallback onLogout;
+  final VoidCallback onReiniciado;
   final int facturasPendientes;
 
   const _MasTab({
+    required this.onReiniciado,
     required this.firebaseUid,
     this.displayName,
     this.photoUrl,
@@ -443,6 +468,11 @@ class _MasTab extends StatelessWidget {
                   ),
               ],
             ),
+
+            const SizedBox(height: 28),
+            const SectionHeader('MI CUENTA Y PRIVACIDAD'),
+            const SizedBox(height: 12),
+            MiCuentaSection(uid: firebaseUid, onReiniciado: onReiniciado),
 
             const SizedBox(height: 28),
             const SectionHeader('MODO DE USO'),

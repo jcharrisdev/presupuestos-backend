@@ -58,4 +58,25 @@ class DeudasService {
         '/deudas/plan?firebase_uid=$uid&estrategia=$estrategia&extra_mensual=$extraMensual');
     return jsonDecode(res.body) as Map<String, dynamic>;
   }
+
+  // ── Cobros por descuento directo ("¿el banco ya hizo el cobro?") ─────────
+  static Future<List<Map<String, dynamic>>> cobrosPendientes(String uid) async {
+    final res = await ApiClient.get('/user/cobros-pendientes?firebase_uid=$uid');
+    if (res.statusCode != 200) return [];
+    final j = jsonDecode(res.body) as Map<String, dynamic>;
+    return (j['cobros'] as List? ?? []).cast<Map<String, dynamic>>();
+  }
+
+  /// accion: confirmar | posponer | dejar_de_preguntar | volver_a_preguntar
+  static Future<Map<String, dynamic>> responderCobro(String uid, int deudaId, String accion,
+      {double? monto}) async {
+    final res = await ApiClient.post('/user/deudas/$deudaId/cobro', {
+      'firebase_uid': uid,
+      'accion': accion,
+      if (monto != null) 'monto': monto,
+    });
+    final j = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode >= 400) throw Exception(j['error'] ?? 'Error ${res.statusCode}');
+    return j;
+  }
 }
