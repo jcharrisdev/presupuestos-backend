@@ -640,7 +640,10 @@ class _AgregarGastoSheetState extends State<AgregarGastoSheet> {
         fecha: DateFormat('yyyy-MM-dd').format(_fecha),
         notas: _notas.text.isEmpty ? null : _notas.text.trim(),
         definitionId: _defSeleccionada,
-        pagado: _tipo == 'fijo' ? 1 : 0,
+        // Una compra ya hecha (fecha de hoy o anterior) está pagada: si no, el
+        // "disponible" no baja y el usuario cree que aún tiene ese dinero.
+        // Solo un gasto con fecha futura queda pendiente.
+        pagado: (_tipo == 'fijo' || !_fecha.isAfter(DateTime.now())) ? 1 : 0,
       );
       if (guardadaBase) {
         await GastosVariablesService.crear(

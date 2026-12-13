@@ -57,6 +57,7 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
   bool _esLetra          = false;
   int? _diaPago;
   int? _diaPago2;
+  bool _descuentoDirecto = false;
   int _mesInicioPago     = DateTime.now().month;
   DateTime? _fechaProximoPago;
   bool _guardando        = false;
@@ -97,6 +98,7 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
       _mesInicioPago = (d['mes_inicio_pago'] as int?) ?? DateTime.now().month;
       _diaPago  = d['dia_pago'] as int?;
       _diaPago2 = d['dia_pago_2'] as int?;
+      _descuentoDirecto = (d['descuento_directo'] as num?)?.toInt() == 1;
       final fechaStr = d['fecha_proximo_pago'] as String?;
       if (fechaStr != null && fechaStr.isNotEmpty) {
         _fechaProximoPago = DateTime.tryParse(fechaStr.substring(0, 10));
@@ -523,6 +525,32 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
             ),
             const SizedBox(height: 16),
 
+            // ── Descuento directo ────────────────────────────────────────────
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: _descuentoDirecto ? AppTheme.primary : AppTheme.border),
+              ),
+              child: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _descuentoDirecto,
+                onChanged: (v) => setState(() => _descuentoDirecto = v),
+                activeColor: AppTheme.primary,
+                title: Text('Me lo descuentan directo (planilla o banco)',
+                    style: TextStyle(color: AppTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _descuentoDirecto
+                      ? 'Tu ingreso neto ya viene sin este pago, así que no se resta otra vez. '
+                        'Te preguntaremos si ya lo cobraron — nunca lo damos por pagado solos.'
+                      : 'Actívalo si el pago sale solo de tu salario o cuenta antes de que lo uses.',
+                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
             // ── Mes de inicio de pago ───────────────────────────────────────
             Container(
               padding: const EdgeInsets.all(12),
@@ -693,6 +721,7 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
 
       if (_diaPago != null) body['dia_pago'] = _diaPago;
       if (_diaPago2 != null) body['dia_pago_2'] = _diaPago2;
+      body['descuento_directo'] = _descuentoDirecto ? 1 : 0;
       if (_fechaProximoPago != null) {
         body['fecha_proximo_pago'] =
             _fechaProximoPago!.toIso8601String().substring(0, 10);

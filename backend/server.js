@@ -21,6 +21,10 @@
  *  preparados para ese cambio sin refactorizaciones mayores.
  */
 
+// Zona horaria de operación (Panamá, UTC-5, sin horario de verano). Debe fijarse antes de crear fechas:
+// en Render el servidor corre en UTC y los "hoy" / días de cobro saltaban un día a partir de las 7 pm.
+process.env.TZ = process.env.TZ || 'America/Panama';
+
 const express = require('express');
 const cors    = require('cors');
 const cron    = require('node-cron');
@@ -37,6 +41,7 @@ const {
 } = require('./lib/calculos_financieros');
 const { pool, db } = require('./lib/db');
 const { crearMiddleware, assertConfigSegura, INTERNAL_KEY } = require('./lib/auth');
+const { idsDescuento, cargarIdsDescuento, fijosQueCuentanEnCaja, deudasQueCuentanEnCaja } = require('./finanzas/cobros-descuento');
 const { _logError, _logInfo } = require('./lib/logger');
 const LOG_SECRET = process.env.LOG_SECRET;
 const { calcularFechasEvento, generarEventosCalendario, generarEventosPerfilGasto: _generarEventosPerfilGasto } = require('./lib/calendario_helpers');
@@ -51,6 +56,7 @@ assertConfigSegura();
 app.use(crearMiddleware());
 app.use(require('./routes/logs'));
 app.use(require('./routes/mis_datos'));
+app.use(require('./routes/deudas_cobros'));
 app.use(require('./routes/ahorros'));
 app.use(require('./routes/calendario'));
 app.use(require('./routes/gustitos'));
@@ -458,6 +464,18 @@ pool.getConnection(async (err, conn) => {
     `ALTER TABLE deudas ADD COLUMN num_pagos_realizados INT DEFAULT 0`,
   ];
   for (const sql of alterDeudasPeriodo) {
+    try { await db.execute(sql); } catch (_) {}
+  }
+
+  // Migración: salario efectivamente cobrado por mes (NULL = aún solo esperado)
+  try { await db.execute(`ALTER TABLE meses_financieros ADD COLUMN salario_cobrado DECIMAL(12,2) DEFAULT NULL`); } catch (_) {}
+
+  // Migración: descuento directo (planilla/banco) y seguimiento de cobro confirmado por el usuario
+  for (const sql of [
+    `ALTER TABLE deudas ADD COLUMN descuento_directo TINYINT DEFAULT 0`,
+    `ALTER TABLE deudas ADD COLUMN seguimiento_cobro TINYINT DEFAULT 1`,
+    `ALTER TABLE deudas ADD COLUMN cobro_pospuesto_hasta DATETIME DEFAULT NULL`,
+  ]) {
     try { await db.execute(sql); } catch (_) {}
   }
 
@@ -1347,8 +1365,10 @@ app.get('/user/dashboard', async (req, res) => {
     );
 
     const ingresoNeto       = income ? Number(income.ingreso_neto_mensual) : 0;
-    const totalGastosFijos  = gastosFijos.reduce((s, g) => s + Number(g.monto_mensual), 0);
-    const totalCuotasDeudas = deudas.reduce((s, d) => {
+    // Descuento directo: el neto ya viene sin esas cuotas → no se restan otra vez.
+    const idsDD = idsDescuento(deudas);
+    const totalGastosFijos  = fijosQueCuentanEnCaja(gastosFijos, idsDD).reduce((s, g) => s + Number(g.monto_mensual), 0);
+    const totalCuotasDeudas = deudasQueCuentanEnCaja(deudas, idsDD).reduce((s, d) => {
       return s + (d.es_letra ? Number(d.cuota_fija || 0) : Number(d.pago_minimo || 0));
     }, 0);
     const disponible = ingresoNeto - totalGastosFijos - totalCuotasDeudas;
@@ -6861,14 +6881,17 @@ app.post('/user/estado-anual/generar', async (req, res) => {
     const [[income]] = await db.execute(`SELECT * FROM user_income WHERE firebase_uid = ?`, [firebase_uid]);
     if (!income) return res.status(400).json({ error: 'Registra tu ingreso primero' });
 
-    const [gastosFijos] = await db.execute(
+    const idsDD = await cargarIdsDescuento(db, firebase_uid);
+    const [gastosFijosTodos] = await db.execute(
       `SELECT * FROM user_gastos_fijos WHERE firebase_uid = ? AND activo = 1`, [firebase_uid]
     );
-    const [deudasIndep] = await db.execute(
+    const gastosFijos = fijosQueCuentanEnCaja(gastosFijosTodos, idsDD);
+    const [deudasIndepTodas] = await db.execute(
       `SELECT d.* FROM deudas d
        LEFT JOIN user_gastos_fijos ugf ON ugf.deuda_id = d.id
        WHERE d.firebase_uid = ? AND d.activa = 1 AND ugf.id IS NULL`, [firebase_uid]
     );
+    const deudasIndep = deudasQueCuentanEnCaja(deudasIndepTodas, idsDD);
     const [variablesBase] = await db.execute(
       `SELECT * FROM gastos_variables_base WHERE firebase_uid = ? AND activo = 1`, [firebase_uid]
     );
@@ -7043,9 +7066,11 @@ app.get('/user/consejero', async (req, res) => {
       [firebase_uid, mesRow.id]) : [[]];
 
     // ── Métricas base — misma lógica que _recalcularEstimadosAnio ────────────
-    const totalFijosBase    = gastosFijos.reduce((s, g) => s + Number(g.monto_mensual), 0);
-    const totalDeudaIndep   = deudasIndep.reduce((s, d) => s + (Number(d.pago_minimo) || Number(d.cuota_fija) || 0), 0);
+    const idsDD             = idsDescuento(deudas);
+    const totalFijosBase    = fijosQueCuentanEnCaja(gastosFijos, idsDD).reduce((s, g) => s + Number(g.monto_mensual), 0);
+    const totalDeudaIndep   = deudasQueCuentanEnCaja(deudasIndep, idsDD).reduce((s, d) => s + (Number(d.pago_minimo) || Number(d.cuota_fija) || 0), 0);
     const totalFijosMensual = totalFijosBase + totalDeudaIndep; // coincide con el card
+    // DTI: la deuda con descuento directo SÍ es carga de deuda real aunque no sea gasto de caja.
     const totalPagosDeuda   = deudas.reduce((s, d) => s + (Number(d.pago_minimo) || Number(d.cuota_fija) || 0), 0);
     const totalVarAnual     = variablesBase.reduce((s, g) => {
       const arr = g.aplica_meses ? (typeof g.aplica_meses === 'string' ? JSON.parse(g.aplica_meses) : g.aplica_meses) : [1,2,3,4,5,6,7,8,9,10,11,12];
@@ -7204,29 +7229,53 @@ app.get('/user/meses/:anio/:mes', async (req, res) => {
       [mesRow.id, firebase_uid]
     );
 
-    // Totales reales agrupados
-    let fijosReales = 0, variablesReales = 0, noPresReales = 0;
-    for (const r of registros) {
-      if (r.tipo === 'fijo') fijosReales += Number(r.monto);
-      else if (r.tipo === 'variable') variablesReales += Number(r.monto);
-      else noPresReales += Number(r.monto);
-    }
-    const ingresoReal  = Number(mesRow.ingreso_real) || Number(mesRow.ingreso_estimado);
-    const remanenteReal = ingresoReal - fijosReales - variablesReales - noPresReales;
-
     // Deudas activas del usuario para este mes — su pago mínimo es un compromiso fijo
     const [deudasActivas] = await db.execute(
       `SELECT d.id, d.nombre, d.tipo, d.es_letra, d.cuota_fija, d.pago_minimo,
-              d.fecha_proximo_pago, d.num_cuotas_total, d.num_cuotas_pagadas, d.mes_inicio_pago
+              d.fecha_proximo_pago, d.num_cuotas_total, d.num_cuotas_pagadas, d.mes_inicio_pago,
+              d.descuento_directo
        FROM deudas d
        WHERE d.firebase_uid = ? AND d.activa = 1 AND d.monto_pendiente > 0`,
       [firebase_uid]
     );
     // Solo contar deudas que aplican en este mes según mes_inicio_pago
     const deudasDelMes = deudasActivas.filter(d => Number(d.mes_inicio_pago || 1) <= Number(mes));
-    const totalCuotasDeudas = deudasDelMes.reduce((s, d) => {
+    const idsDD = idsDescuento(deudasDelMes);
+    const totalCuotasDeudas = deudasQueCuentanEnCaja(deudasDelMes, idsDD).reduce((s, d) => {
       return s + (d.es_letra ? Number(d.cuota_fija || 0) : Number(d.pago_minimo || 0));
     }, 0);
+
+    // Totales reales agrupados. Los cobros de deudas con descuento directo no salen de la
+    // caja del usuario (su neto ya viene sin ellos), así que no cuentan en los gastos reales.
+    const [fijosVinculadosDD] = idsDD.size
+      ? await db.execute(`SELECT id FROM user_gastos_fijos WHERE firebase_uid = ? AND deuda_id IN (${[...idsDD].map(() => '?').join(',')})`, [firebase_uid, ...idsDD])
+      : [[]];
+    const idsFijosDD = new Set(fijosVinculadosDD.map(f => Number(f.id)));
+    let fijosReales = 0, variablesReales = 0, noPresReales = 0;
+    for (const r of registros) {
+      if (r.origen_deuda_id != null && idsDD.has(Number(r.origen_deuda_id))) continue;
+      if (r.origen_fijo_id != null && idsFijosDD.has(Number(r.origen_fijo_id))) continue;
+      if (r.tipo === 'fijo') fijosReales += Number(r.monto);
+      else if (r.tipo === 'variable') variablesReales += Number(r.monto);
+      else noPresReales += Number(r.monto);
+    }
+    // Ingreso del mes. Esperado ≠ recibido: mientras el usuario no registre su cobro
+    // (salario_cobrado NULL) se usa el estimado y se marca como tal; los ingresos extra
+    // sí son siempre reales. (Filas anteriores a la columna: comportamiento histórico.)
+    const modeloNuevoIngreso = mesRow.salario_cobrado !== undefined;
+    let ingresoReal, ingresoEsEstimado;
+    if (modeloNuevoIngreso) {
+      const [extraRows] = await db.execute(
+        `SELECT COALESCE(SUM(monto), 0) AS total FROM registros_ingreso WHERE firebase_uid = ? AND anio = ? AND mes = ?`,
+        [firebase_uid, anio, mes]);
+      const extraMes = Number((extraRows[0] || {}).total || 0);
+      ingresoEsEstimado = mesRow.salario_cobrado == null;
+      ingresoReal = (ingresoEsEstimado ? Number(mesRow.ingreso_estimado) : Number(mesRow.salario_cobrado)) + extraMes;
+    } else {
+      ingresoReal = Number(mesRow.ingreso_real) || Number(mesRow.ingreso_estimado);
+      ingresoEsEstimado = Number(mesRow.ingreso_real) === 0 || mesRow.ingreso_real == null;
+    }
+    const remanenteReal = ingresoReal - fijosReales - variablesReales - noPresReales;
 
     // Variables base presupuestadas para este mes (para calcular desviación)
     const [varBase] = await db.execute(
@@ -7258,7 +7307,7 @@ app.get('/user/meses/:anio/:mes', async (req, res) => {
        FROM user_gastos_fijos WHERE firebase_uid = ? AND activo = 1`,
       [firebase_uid]
     );
-    const totalFijosEstimado = gastosFijosPerfil.reduce((s, g) => s + Number(g.monto_mensual), 0)
+    const totalFijosEstimado = fijosQueCuentanEnCaja(gastosFijosPerfil, idsDD).reduce((s, g) => s + Number(g.monto_mensual), 0)
                              + totalCuotasDeudas;
 
     // Eventos presupuestados activos en este mes
@@ -7312,6 +7361,7 @@ app.get('/user/meses/:anio/:mes', async (req, res) => {
           id: d.id, nombre: d.nombre, tipo: d.tipo,
           cuota: d.es_letra ? Number(d.cuota_fija) : Number(d.pago_minimo),
           es_letra: Boolean(d.es_letra),
+          descuento_directo: Boolean(Number(d.descuento_directo)),
           proxima_fecha: d.fecha_proximo_pago,
           cuotas_restantes: d.num_cuotas_total
             ? Math.max(0, Number(d.num_cuotas_total) - Number(d.num_cuotas_pagadas || 0)) : null,
@@ -7336,7 +7386,7 @@ app.get('/user/meses/:anio/:mes', async (req, res) => {
         // AA2 — la cuota mensual de eventos reduce el disponible estimado del mes
         remanente_estimado:  parseFloat((Number(mesRow.ingreso_estimado) - totalFijosEstimado - Number(mesRow.variables_estimados) - totalEventosMes).toFixed(2)),
         ingreso_real:        parseFloat(ingresoReal.toFixed(2)),
-        ingreso_es_estimado: Number(mesRow.ingreso_real) === 0 || mesRow.ingreso_real == null,
+        ingreso_es_estimado: ingresoEsEstimado,
         ingreso_base:        Number(mesRow.ingreso_estimado),
         ingresos_extra_total: parseFloat(totalIngresosExtra.toFixed(2)),
         fijos_reales:        parseFloat(fijosReales.toFixed(2)),
@@ -7471,9 +7521,14 @@ app.patch('/user/meses/:anio/:mes/ingreso', async (req, res) => {
       [firebase_uid, anio, mes]
     );
     if (!mesRow) return res.status(404).json({ error: 'Mes no encontrado. Genera el estado anual primero.' });
+    // El monto registrado es el SALARIO cobrado; los ingresos extra del mes se suman aparte.
+    const [[extraRow]] = await db.execute(
+      `SELECT COALESCE(SUM(monto), 0) AS total FROM registros_ingreso WHERE firebase_uid = ? AND anio = ? AND mes = ?`,
+      [firebase_uid, anio, mes]);
+    const salario = parseFloat(Number(ingreso_real).toFixed(2));
     await db.execute(
-      `UPDATE meses_financieros SET ingreso_real = ? WHERE id = ?`,
-      [parseFloat(Number(ingreso_real).toFixed(2)), mesRow.id]
+      `UPDATE meses_financieros SET salario_cobrado = ?, ingreso_real = ? WHERE id = ?`,
+      [salario, parseFloat((salario + Number(extraRow.total)).toFixed(2)), mesRow.id]
     );
     const [[updated]] = await db.execute(`SELECT * FROM meses_financieros WHERE id = ?`, [mesRow.id]);
     res.json(updated);

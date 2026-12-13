@@ -1,12 +1,25 @@
 'use strict';
 
+const { idsDescuento, fijosQueCuentanEnCaja, deudasQueCuentanEnCaja } = require('./cobros-descuento');
+
 // Contrato de caja mensual. Los campos históricos *_reales siguen representando
 // registros; estos campos distinguen pagos y obligaciones sin escribir en BD.
 const centavos = value => Math.round(Number(value ?? 0) * 100);
 const dinero = value => value / 100;
 const pagado = value => value === true || Number(value) === 1;
 
-function calcularResumenMensual({ ingreso, registros = [], gastosFijos = [], deudas = [], eventos = [] }) {
+function calcularResumenMensual({ ingreso, registros: registrosTodos = [], gastosFijos: gastosFijosTodos = [], deudas: deudasTodas = [], eventos = [] }) {
+  // Deudas con descuento directo: el ingreso neto ya viene sin ese descuento, así que
+  // ni su cuota ni sus cobros confirmados afectan la caja (evita restarlas dos veces).
+  const idsDD = idsDescuento(deudasTodas);
+  const fijosDD = new Set(gastosFijosTodos
+    .filter((g) => g.deuda_id != null && idsDD.has(Number(g.deuda_id))).map((g) => Number(g.id)));
+  const gastosFijos = fijosQueCuentanEnCaja(gastosFijosTodos, idsDD);
+  const deudas = deudasQueCuentanEnCaja(deudasTodas, idsDD);
+  const registros = registrosTodos.filter((r) =>
+    !(r.origen_deuda_id != null && idsDD.has(Number(r.origen_deuda_id))) &&
+    !(r.origen_fijo_id != null && fijosDD.has(Number(r.origen_fijo_id))));
+
   const compromisos = [];
   const porOrigen = new Map();
   const agregar = (tipo, item, monto, origenes) => {

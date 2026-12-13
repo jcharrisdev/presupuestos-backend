@@ -5,6 +5,7 @@
  */
 const { db } = require('./db');
 const { _montoMensual } = require('./calculos_financieros');
+const { cargarIdsDescuento, fijosQueCuentanEnCaja, deudasQueCuentanEnCaja } = require('../finanzas/cobros-descuento');
 
 async function _actualizarTotalesMes(mesId, firebaseUid) {
   const [rows] = await db.execute(
@@ -213,7 +214,12 @@ async function _generarAlertasMes(firebase_uid, anio, mes) {
   }
 
   // Alerta 7: impacto anual — si el ritmo actual persiste, el remanente anual cambia >20%
-  if (ingresoMes > 0 && mes >= 2) {
+  // Solo con el mes (casi) completo: extrapolar x12 desde unos pocos días de gasto
+  // produce cifras absurdas ("tu remanente subirá de $13,200 a $17,898" tras comprar un almuerzo).
+  const _hoy = new Date();
+  const _mesCompleto = (anio < _hoy.getFullYear()) ||
+    (anio === _hoy.getFullYear() && (mes < _hoy.getMonth() + 1 || (mes === _hoy.getMonth() + 1 && _hoy.getDate() >= 25)));
+  if (ingresoMes > 0 && mes >= 2 && _mesCompleto) {
     const [[efaRow]] = await db.execute(
       `SELECT remanente_anual_estimado FROM estado_financiero_anual WHERE firebase_uid = ? AND anio = ?`,
       [firebase_uid, anio]
@@ -277,14 +283,18 @@ async function _recalcularEstimadosAnio(firebase_uid, anio, opts = {}) {
   );
   if (!income) return;
 
-  const [gastosFijos] = await db.execute(
+  const idsDD = await cargarIdsDescuento(db, firebase_uid);
+  // Deudas con descuento directo: ya están fuera del ingreso neto → no son gasto de caja.
+  const [gastosFijosTodos] = await db.execute(
     `SELECT * FROM user_gastos_fijos WHERE firebase_uid = ? AND activo = 1`, [firebase_uid]
   );
-  const [deudasIndep] = await db.execute(
+  const gastosFijos = fijosQueCuentanEnCaja(gastosFijosTodos, idsDD);
+  const [deudasIndepTodas] = await db.execute(
     `SELECT d.* FROM deudas d
      LEFT JOIN user_gastos_fijos ugf ON ugf.deuda_id = d.id
      WHERE d.firebase_uid = ? AND d.activa = 1 AND ugf.id IS NULL`, [firebase_uid]
   );
+  const deudasIndep = deudasQueCuentanEnCaja(deudasIndepTodas, idsDD);
   const [variablesBase] = await db.execute(
     `SELECT * FROM gastos_variables_base WHERE firebase_uid = ? AND activo = 1`, [firebase_uid]
   );
@@ -334,23 +344,17 @@ async function _recalcularEstimadosAnio(firebase_uid, anio, opts = {}) {
       }
       return s + _montoMensual(g);
     }, 0);
-    // ingreso_real = salario base + ingresos extra del mes
-    const [[extraRow]] = await db.execute(
-      `SELECT COALESCE(SUM(monto), 0) AS total FROM registros_ingreso
-       WHERE firebase_uid = ? AND anio = ? AND mes = ?`,
-      [firebase_uid, year, m]
-    );
-    const ingresoReal = parseFloat((ingresoMensual + Number(extraRow.total)).toFixed(2));
+    // OJO: ingreso_real NO se toca aquí. Antes se sobrescribía con el salario ESPERADO,
+    // lo que hacía parecer cobrados hasta los meses futuros. Solo cambia cuando el usuario
+    // registra su cobro o un ingreso extra.
     await db.execute(
       `UPDATE meses_financieros SET
          ingreso_estimado    = ?,
-         ingreso_real        = ?,
          fijos_estimados     = ?,
          variables_estimados = ?,
          remanente_estimado  = ?
        WHERE id = ?`,
       [parseFloat(ingresoMensual.toFixed(2)),
-       ingresoReal,
        parseFloat(totalFijosMensual.toFixed(2)),
        parseFloat(varMes.toFixed(2)),
        parseFloat((ingresoMensual - totalFijosMensual - varMes).toFixed(2)),

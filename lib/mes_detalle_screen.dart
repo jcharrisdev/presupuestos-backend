@@ -16,6 +16,7 @@ import 'widgets/financiero/alcance_edicion_dialog.dart';
 import 'widgets/financiero/categoria_selector.dart';
 import 'widgets/financiero/cierre_mes_sheet.dart';
 import 'widgets/financiero/resumen_mensual_card.dart';
+import 'widgets/financiero/cobros_pendientes_card.dart';
 import 'invoice_scanner/invoice_scanner_screen.dart';
 import 'ia/ia_chat_screen.dart';
 import 'ia/ia_diagnostico_sheet.dart';
@@ -293,7 +294,9 @@ class _TabResumen extends StatelessWidget {
     final r = data['resumen'] as Map<String, dynamic>;
     final tieneResumenCaja = ResumenMensualCard.tieneDatos(r);
     final ingEst  = _d(r['ingreso_estimado']);
-    final ingReal = _d(r['ingreso_real']);
+    // El backend rellena ingreso_real con el estimado cuando aún no hay cobro registrado
+    // (ingreso_es_estimado). Un ingreso ESPERADO no es un ingreso RECIBIDO.
+    final ingReal = r['ingreso_es_estimado'] == true ? 0.0 : _d(r['ingreso_real']);
     final fijosEst  = _d(r['fijos_estimados']);
     final fijosReal = _d(r['fijos_reales']);
     final varEst  = _d(r['variables_estimados']);
@@ -317,6 +320,9 @@ class _TabResumen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
+        // ── ¿YA TE COBRARON? (descuentos directos pendientes de confirmar) ─────
+        CobrosPendientesCard(uid: uid, onChanged: onChanged),
+
         // ── DISPONIBLE LIBRE ─────────────────────────────────────────────
         if (tieneResumenCaja)
           ResumenMensualCard(resumen: r)
@@ -1334,7 +1340,10 @@ class _TabGastosState extends State<_TabGastos> {
               pagado: pagado,
               esPago: true,
               cuotasRestantes: d['cuotas_restantes'] as int?,
-              onTap: (_operando || deudaId < 0) ? null : () => _marcarDeuda(d, pagado, deudaARegistroId[deudaId]),
+              etiquetaPendiente: (d['descuento_directo'] == true) ? 'Se descuenta de tu pago' : null,
+              onTap: (_operando || deudaId < 0 || d['descuento_directo'] == true)
+                  ? null
+                  : () => _marcarDeuda(d, pagado, deudaARegistroId[deudaId]),
             );
           }),
           Divider(color: AppTheme.border, height: 24),
@@ -1815,9 +1824,11 @@ class _PlanTile extends StatelessWidget {
   final int? cuotasRestantes;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final String? etiquetaPendiente; // p. ej. deudas con descuento directo
   const _PlanTile({
     required this.nombre, required this.monto, required this.tipo,
     required this.esPago,
+    this.etiquetaPendiente,
     this.pagado = false,
     this.pagadoSum,
     this.cuotasRestantes,
@@ -1890,7 +1901,7 @@ class _PlanTile extends StatelessWidget {
           else if (onTap != null)
             Text('Toca para pagar', style: TextStyle(color: AppTheme.textMuted, fontSize: 9))
           else
-            Text('Pendiente', style: TextStyle(color: AppTheme.textMuted, fontSize: 9)),
+            Text(etiquetaPendiente ?? 'Pendiente', style: TextStyle(color: AppTheme.textMuted, fontSize: 9)),
         ]),
       ]),
     ),

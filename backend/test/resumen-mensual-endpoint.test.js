@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { idsDescuento, fijosQueCuentanEnCaja, deudasQueCuentanEnCaja } = require('../finanzas/cobros-descuento');
 const { calcularResumenMensual } = require('../finanzas/resumen-mensual');
 const { calcularAnalisisCategorias } = require('../finanzas/analisis-variaciones');
 
@@ -48,6 +49,7 @@ function crearEndpoint({ mes = { id: 7, ingreso_estimado: '1000.00', ingreso_rea
   };
   vm.runInNewContext(source.slice(start, end), {
     app: { get(route, callback) { handler = callback; } }, db, calcularResumenMensual, calcularAnalisisCategorias,
+    idsDescuento, fijosQueCuentanEnCaja, deudasQueCuentanEnCaja,
     _montoMensual: g => Number(g.monto_mensual),
   });
   return {
