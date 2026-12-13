@@ -18,6 +18,14 @@ import 'package:http/http.dart' as http;
 /// final res = await ApiClient.get('/presupuestos?firebase_uid=xxx');
 /// final res = await ApiClient.post('/gastos', {'descripcion': 'Alquiler', ...});
 /// ```
+/// Error de red con mensaje apto para mostrar al usuario.
+class ApiException implements Exception {
+  final String message;
+  const ApiException(this.message);
+  @override
+  String toString() => message;
+}
+
 class ApiClient {
   /// URL base del backend desplegado en Render.
   static const String baseUrl = String.fromEnvironment(
@@ -84,16 +92,22 @@ class ApiClient {
   static void Function()? onSessionExpired;
 
   /// Envía la petición; si el backend responde 401 renueva el token y reintenta una vez.
+  /// Los fallos de red se traducen a mensajes claros (nunca "ClientException: Failed to fetch…").
   static Future<http.Response> _send(Future<http.Response> Function() make) async {
-    var res = await _withSlowWarning(make());
-    if (res.statusCode == 401 && _token != null && onUnauthorized != null) {
-      final ok = await onUnauthorized!();
-      if (ok) {
-        res = await _withSlowWarning(make());
+    try {
+      var res = await _withSlowWarning(make());
+      if (res.statusCode == 401 && _token != null) {
+        var renovado = false;
+        if (onUnauthorized != null) renovado = await onUnauthorized!();
+        if (renovado) res = await _withSlowWarning(make());
+        if (res.statusCode == 401) onSessionExpired?.call();
       }
-      if (res.statusCode == 401) onSessionExpired?.call();
+      return res;
+    } on TimeoutException {
+      throw const ApiException('Salarying tardó demasiado en responder. Inténtalo de nuevo en unos segundos.');
+    } on http.ClientException {
+      throw const ApiException('No hay conexión con Salarying. Revisa tu internet e inténtalo de nuevo.');
     }
-    return res;
   }
 
   /// GET con timeout. Lanza [TimeoutException] si el servidor no responde.

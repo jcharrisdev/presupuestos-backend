@@ -1332,7 +1332,9 @@ class _TabGastosState extends State<_TabGastos> {
           }),
           ...deudas.map((d) {
             final deudaId = (d['id'] as num?)?.toInt() ?? -1;
-            final pagado  = deudasPagadasIds.contains(deudaId);
+            // Descuento directo: nunca se muestra "Registrado" completo por un solo cobro
+            // (puede haber 2 al mes); el seguimiento lo hace la tarjeta "¿Ya te lo cobraron?".
+            final pagado  = d['descuento_directo'] != true && deudasPagadasIds.contains(deudaId);
             return _PlanTile(
               nombre: d['nombre'] as String? ?? '',
               monto: (d['cuota'] as num? ?? 0).toDouble(),

@@ -334,6 +334,20 @@ res.status(201).json(gustito); // responder primero
 
 ---
 
+### L-SEC. "Autenticación" que solo existe en el cliente no es autenticación
+Un `firebase_uid` recibido en query/body es un dato del cliente: cualquiera puede mandar otro. La identidad debe salir de un token verificado en el servidor (`req.authEmail`). Un campo de email que "inicia sesión" sin verificar es un agujero, no una comodidad.
+
+### L-ESP. Esperado vs recibido nunca comparten columna sin bandera
+Escribir el salario esperado en `ingreso_real` "para que los cálculos funcionen" hizo que meses futuros parecieran cobrados. Si un número puede ser estimado o real, guardar cuál es (`salario_cobrado IS NULL` = estimado) y rotularlo en la UI.
+
+### L-TZ. El servidor en UTC rompe "hoy"
+Render corre en UTC; para Panamá (UTC-5) "hoy" cambiaba a las 7 pm. Fijar `TZ=America/Panama` antes de crear fechas. En MySQL no comparar `NOW()` del servidor de BD con fechas escritas desde JS.
+
+### L-QA. Probar con navegador real encuentra lo que los tests no
+Los 113 tests del backend pasaban mientras el primer usuario nuevo terminaba el onboarding en una pantalla de error. Cada flujo crítico (primer uso, registrar gasto, ver disponible) debe recorrerse en navegador tras cada cambio. Nota: `python -m http.server` sirve el directorio *original*: si Flutter recrea `build/web`, reiniciar el servidor estático.
+
+---
+
 ## Patrones que funcionan bien (mantenerlos)
 
 - **Widget reutilizable**: cuando un feature se necesita en 2+ pantallas, extraer a `lib/widgets/financiero/`. Ejemplo: `SplitSection`.
