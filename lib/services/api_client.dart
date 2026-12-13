@@ -20,7 +20,10 @@ import 'package:http/http.dart' as http;
 /// ```
 class ApiClient {
   /// URL base del backend desplegado en Render.
-  static const String baseUrl = 'https://presupuestos-backend-h3l6.onrender.com';
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://presupuestos-backend-h3l6.onrender.com',
+  );
 
   /// Timeout global para todas las peticiones.
   ///
@@ -74,27 +77,46 @@ class ApiClient {
     }
   }
 
+  /// Se invoca ante un 401: debe renovar el token y devolver true si lo logró.
+  static Future<bool> Function()? onUnauthorized;
+
+  /// Se invoca cuando la sesión no se pudo renovar (la UI vuelve al login).
+  static void Function()? onSessionExpired;
+
+  /// Envía la petición; si el backend responde 401 renueva el token y reintenta una vez.
+  static Future<http.Response> _send(Future<http.Response> Function() make) async {
+    var res = await _withSlowWarning(make());
+    if (res.statusCode == 401 && _token != null && onUnauthorized != null) {
+      final ok = await onUnauthorized!();
+      if (ok) {
+        res = await _withSlowWarning(make());
+      }
+      if (res.statusCode == 401) onSessionExpired?.call();
+    }
+    return res;
+  }
+
   /// GET con timeout. Lanza [TimeoutException] si el servidor no responde.
-  static Future<http.Response> get(String path) => _withSlowWarning(
+  static Future<http.Response> get(String path) => _send(() =>
       http.get(Uri.parse('$baseUrl$path'), headers: _headers).timeout(_timeout));
 
   /// POST con timeout.
-  static Future<http.Response> post(String path, Map<String, dynamic> body) => _withSlowWarning(
+  static Future<http.Response> post(String path, Map<String, dynamic> body) => _send(() =>
       http.post(Uri.parse('$baseUrl$path'), headers: _headers, body: jsonEncode(body))
           .timeout(_timeout));
 
   /// PUT con timeout.
-  static Future<http.Response> put(String path, Map<String, dynamic> body) =>
+  static Future<http.Response> put(String path, Map<String, dynamic> body) => _send(() =>
       http.put(Uri.parse('$baseUrl$path'), headers: _headers, body: jsonEncode(body))
-          .timeout(_timeout);
+          .timeout(_timeout));
 
   /// PATCH con timeout.
-  static Future<http.Response> patch(String path, Map<String, dynamic> body) =>
+  static Future<http.Response> patch(String path, Map<String, dynamic> body) => _send(() =>
       http.patch(Uri.parse('$baseUrl$path'), headers: _headers, body: jsonEncode(body))
-          .timeout(_timeout);
+          .timeout(_timeout));
 
   /// DELETE con timeout. Acepta body opcional para operaciones que requieren confirmación.
-  static Future<http.Response> delete(String path, {Map<String, dynamic>? body}) =>
+  static Future<http.Response> delete(String path, {Map<String, dynamic>? body}) => _send(() =>
       http.delete(Uri.parse('$baseUrl$path'), headers: _headers,
-          body: body != null ? jsonEncode(body) : null).timeout(_timeout);
+          body: body != null ? jsonEncode(body) : null).timeout(_timeout));
 }

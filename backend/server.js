@@ -36,6 +36,7 @@ const {
   _calcularScore,
 } = require('./lib/calculos_financieros');
 const { pool, db } = require('./lib/db');
+const { crearMiddleware, assertConfigSegura, INTERNAL_KEY } = require('./lib/auth');
 const { _logError, _logInfo } = require('./lib/logger');
 const LOG_SECRET = process.env.LOG_SECRET;
 const { calcularFechasEvento, generarEventosCalendario, generarEventosPerfilGasto: _generarEventosPerfilGasto } = require('./lib/calendario_helpers');
@@ -45,7 +46,11 @@ const { getPeriodoActivo, crearPrimerPeriodo, crearNuevoPeriodo } = require('./l
 const app = express();
 app.use(cors());          // Permite peticiones desde el app Flutter (cross-origin)
 app.use(express.json());  // Parsea el body de las peticiones como JSON
+// Autenticación real: valida el token de Google y fija firebase_uid = email verificado.
+assertConfigSegura();
+app.use(crearMiddleware());
 app.use(require('./routes/logs'));
+app.use(require('./routes/mis_datos'));
 app.use(require('./routes/ahorros'));
 app.use(require('./routes/calendario'));
 app.use(require('./routes/gustitos'));
@@ -9360,7 +9365,7 @@ Luego responde en JSON exacto (sin texto adicional):
     // Llamar al simulador real
     const simRes = await fetch(`http://localhost:${process.env.PORT || 3002}/user/timeline/simular`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${INTERNAL_KEY}` },
       body: JSON.stringify({ firebase_uid, meses: 12, ...params }),
     });
     const simData = await simRes.json();
