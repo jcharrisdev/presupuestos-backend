@@ -150,6 +150,8 @@ router.post('/deudas', async (req, res) => {
     dia_pago = null, dia_pago_2 = null,
     // Se descuenta de la planilla o del banco: ya está fuera del ingreso neto.
     descuento_directo = 0,
+    // ¿Preguntar si el banco ya hizo el cobro? (solo aplica con descuento directo)
+    seguimiento_cobro = 1,
   } = req.body;
   if (!firebase_uid || !nombre || monto_total == null || monto_pendiente == null)
     return res.status(400).json({ error: 'firebase_uid, nombre, monto_total y monto_pendiente son requeridos' });
@@ -163,12 +165,12 @@ router.post('/deudas', async (req, res) => {
          (firebase_uid, nombre, tipo, monto_total, monto_pendiente, tasa_interes,
           pago_minimo, fecha_proximo_pago, notas,
           es_letra, num_cuotas_total, num_cuotas_pagadas, cuota_fija, nombre_acreedor, fecha_inicio,
-          dia_pago, dia_pago_2, descuento_directo)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          dia_pago, dia_pago_2, descuento_directo, seguimiento_cobro)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [firebase_uid, nombre, tipoFinal, monto_total, monto_pendiente, tasa_interes,
        pagoMinFinal, fecha_proximo_pago, notas,
        Number(es_letra), num_cuotas_total, Number(num_cuotas_pagadas), cuota_fija, nombre_acreedor, fecha_inicio,
-       dia_pago, dia_pago_2, Number(descuento_directo) ? 1 : 0]
+       dia_pago, dia_pago_2, Number(descuento_directo) ? 1 : 0, Number(seguimiento_cobro) === 0 ? 0 : 1]
     );
     const [[created]] = await db.execute(`SELECT * FROM deudas WHERE id = ?`, [result.insertId]);
     res.status(201).json(_enriquecerDeuda(created));
@@ -188,7 +190,7 @@ router.put('/deudas/:id', async (req, res) => {
     firebase_uid, nombre, tipo, monto_total, monto_pendiente,
     tasa_interes, pago_minimo, fecha_proximo_pago, notas,
     es_letra, num_cuotas_total, num_cuotas_pagadas, cuota_fija, nombre_acreedor, fecha_inicio,
-    dia_pago, dia_pago_2, descuento_directo,
+    dia_pago, dia_pago_2, descuento_directo, seguimiento_cobro,
   } = req.body;
   if (!firebase_uid) return res.status(400).json({ error: 'firebase_uid es requerido' });
   try {
@@ -210,6 +212,10 @@ router.put('/deudas/:id', async (req, res) => {
     if (dia_pago !== undefined)           { fields.push('dia_pago = ?');           vals.push(dia_pago); }
     if (dia_pago_2 !== undefined)         { fields.push('dia_pago_2 = ?');         vals.push(dia_pago_2); }
     if (descuento_directo !== undefined)  { fields.push('descuento_directo = ?');  vals.push(Number(descuento_directo) ? 1 : 0); }
+    if (seguimiento_cobro !== undefined) {
+      fields.push('seguimiento_cobro = ?'); vals.push(Number(seguimiento_cobro) === 0 ? 0 : 1);
+      if (Number(seguimiento_cobro) !== 0) fields.push('cobro_pospuesto_hasta = NULL');
+    }
     if (fields.length === 0) return res.status(400).json({ error: 'Nada que actualizar' });
     vals.push(id, firebase_uid);
     const [result] = await db.execute(

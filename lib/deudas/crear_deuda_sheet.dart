@@ -58,6 +58,7 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
   int? _diaPago;
   int? _diaPago2;
   bool _descuentoDirecto = false;
+  bool _seguimientoCobro = true; // ¿preguntar si el banco ya hizo el cobro?
   int _mesInicioPago     = DateTime.now().month;
   DateTime? _fechaProximoPago;
   bool _guardando        = false;
@@ -99,6 +100,7 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
       _diaPago  = d['dia_pago'] as int?;
       _diaPago2 = d['dia_pago_2'] as int?;
       _descuentoDirecto = (d['descuento_directo'] as num?)?.toInt() == 1;
+      _seguimientoCobro = (d['seguimiento_cobro'] as num?)?.toInt() != 0;
       final fechaStr = d['fecha_proximo_pago'] as String?;
       if (fechaStr != null && fechaStr.isNotEmpty) {
         _fechaProximoPago = DateTime.tryParse(fechaStr.substring(0, 10));
@@ -549,6 +551,31 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
                 ),
               ),
             ),
+            if (_descuentoDirecto) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                decoration: BoxDecoration(
+                  color: AppTheme.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppTheme.border),
+                ),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: _seguimientoCobro,
+                  onChanged: (v) => setState(() => _seguimientoCobro = v),
+                  activeColor: AppTheme.primary,
+                  title: Text('Preguntarme si ya lo cobraron',
+                      style: TextStyle(color: AppTheme.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    _seguimientoCobro
+                        ? 'Cuando llegue el día te preguntamos y, al confirmarlo, bajamos el saldo de la deuda.'
+                        : 'No te preguntaremos. El saldo de la deuda no bajará solo: tendrás que actualizarlo tú.',
+                    style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
 
             // ── Mes de inicio de pago ───────────────────────────────────────
@@ -722,6 +749,7 @@ class _CrearDeudaFormState extends State<_CrearDeudaForm> {
       if (_diaPago != null) body['dia_pago'] = _diaPago;
       if (_diaPago2 != null) body['dia_pago_2'] = _diaPago2;
       body['descuento_directo'] = _descuentoDirecto ? 1 : 0;
+      if (_descuentoDirecto) body['seguimiento_cobro'] = _seguimientoCobro ? 1 : 0;
       if (_fechaProximoPago != null) {
         body['fecha_proximo_pago'] =
             _fechaProximoPago!.toIso8601String().substring(0, 10);

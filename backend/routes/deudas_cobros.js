@@ -64,23 +64,31 @@ router.post('/user/deudas/:id/cobro', async (req, res) => {
     }
 
     // ── confirmar (atómico) ───────────────────────────────────────────────
+    // Todo ocurre dentro de la transacción y con la fila de la deuda bloqueada (FOR UPDATE):
+    // dos confirmaciones simultáneas se ejecutan una detrás de otra y la segunda ve el saldo
+    // y la cuenta de cobros ya actualizados (no duplica el gasto ni pierde una rebaja de saldo).
     const hoy = hoyLocal();
-    const dias = diasDeCobro(deuda);
-    const pagosPorMes = Math.max(1, dias.length);
-    const conf = await confirmadosDelMes(db, uid, hoy.anio, hoy.mes);
-    if ((conf.get(id) || 0) >= pagosPorMes)
-      return res.status(409).json({ error: 'Este mes ya confirmaste todos los cobros de esta deuda.' });
-    const pago = monto != null ? Number(monto) : Math.round((cuotaDe(deuda) / pagosPorMes) * 100) / 100;
-    if (!(pago > 0)) return res.status(400).json({ error: 'monto inválido' });
-
-    const aplicado = aplicarCobro({
-      saldo: Number(deuda.monto_pendiente), tasaAnualPct: Number(deuda.tasa_interes || 0), pago, pagosPorMes,
-    });
-
     const conn = await pool.promise().getConnection();
-    let registroId, mesId;
+    let registroId, mesId, aplicado, nombreDeuda;
     try {
       await conn.beginTransaction();
+      const [[d]] = await conn.execute(
+        `SELECT * FROM deudas WHERE id = ? AND firebase_uid = ? AND activa = 1 FOR UPDATE`, [id, uid]);
+      if (!d) { await conn.rollback(); return res.status(409).json({ error: 'Esta deuda ya no tiene saldo pendiente.' }); }
+      const dias = diasDeCobro(d);
+      const pagosPorMes = Math.max(1, dias.length);
+      const conf = await confirmadosDelMes(conn, uid, hoy.anio, hoy.mes);
+      if ((conf.get(id) || 0) >= pagosPorMes) {
+        await conn.rollback();
+        return res.status(409).json({ error: 'Este mes ya confirmaste todos los cobros de esta deuda.' });
+      }
+      const pago = monto != null ? Number(monto) : Math.round((cuotaDe(d) / pagosPorMes) * 100) / 100;
+      if (!(pago > 0)) { await conn.rollback(); return res.status(400).json({ error: 'monto inválido' }); }
+      aplicado = aplicarCobro({
+        saldo: Number(d.monto_pendiente), tasaAnualPct: Number(d.tasa_interes || 0), pago, pagosPorMes,
+      });
+      nombreDeuda = d.nombre;
+
       const [[mesRow]] = await conn.execute(
         `SELECT id FROM meses_financieros WHERE firebase_uid = ? AND anio = ? AND mes = ?`, [uid, hoy.anio, hoy.mes]);
       if (!mesRow) { await conn.rollback(); return res.status(404).json({ error: 'Genera tu estado financiero primero.' }); }
@@ -88,14 +96,14 @@ router.post('/user/deudas/:id/cobro', async (req, res) => {
       const [r] = await conn.execute(
         `INSERT INTO registros_gasto (firebase_uid, mes_id, anio, mes, tipo, categoria, nombre, monto, fecha, pagado, origen_deuda_id, notas)
          VALUES (?, ?, ?, ?, 'fijo', 'deudas', ?, ?, ?, 1, ?, ?)`,
-        [uid, mesId, hoy.anio, hoy.mes, deuda.nombre, aplicado.pago_aplicado, iso(hoy), id,
+        [uid, mesId, hoy.anio, hoy.mes, d.nombre, aplicado.pago_aplicado, iso(hoy), id,
          'Descuento directo confirmado por el usuario']);
       registroId = r.insertId;
-      const cuotasPagadas = Number(deuda.es_letra) === 1 ? Number(deuda.num_cuotas_pagadas || 0) + 1 : deuda.num_cuotas_pagadas;
+      const cuotasPagadas = Number(d.es_letra) === 1 ? Number(d.num_cuotas_pagadas || 0) + 1 : d.num_cuotas_pagadas;
       await conn.execute(
         `UPDATE deudas SET monto_pendiente = ?, activa = ?, num_cuotas_pagadas = ?, cobro_pospuesto_hasta = NULL
           WHERE id = ? AND firebase_uid = ?`,
-        [aplicado.nuevo_saldo, aplicado.saldada ? 0 : 1, cuotasPagadas, id, uid]);
+        [aplicado.nuevo_saldo, aplicado.saldada ? 0 : 1, cuotasPagadas ?? null, id, uid]);
       await conn.commit();
     } catch (e) {
       await conn.rollback().catch(() => {});
@@ -104,7 +112,7 @@ router.post('/user/deudas/:id/cobro', async (req, res) => {
 
     _actualizarTotalesMes(mesId, uid).catch(() => {});
     _recalcularEstimadosAnio(uid, hoy.anio).catch(() => {});
-    _logInfo(`/user/deudas/${id}/cobro`, `Cobro confirmado: ${deuda.nombre} $${aplicado.pago_aplicado}`, uid);
+    _logInfo(`/user/deudas/${id}/cobro`, `Cobro confirmado: ${nombreDeuda} $${aplicado.pago_aplicado}`, uid);
     res.json({ ok: true, registro_id: registroId, ...aplicado });
   } catch (e) {
     _logError(`/user/deudas/${id}/cobro`, e.message, uid);

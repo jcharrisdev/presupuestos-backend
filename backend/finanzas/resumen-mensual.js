@@ -8,10 +8,11 @@ const centavos = value => Math.round(Number(value ?? 0) * 100);
 const dinero = value => value / 100;
 const pagado = value => value === true || Number(value) === 1;
 
-function calcularResumenMensual({ ingreso, registros: registrosTodos = [], gastosFijos: gastosFijosTodos = [], deudas: deudasTodas = [], eventos = [] }) {
+function calcularResumenMensual({ ingreso, registros: registrosTodos = [], gastosFijos: gastosFijosTodos = [], deudas: deudasTodas = [], eventos = [], idsDescuento: idsDescuentoExtra = null }) {
   // Deudas con descuento directo: el ingreso neto ya viene sin ese descuento, así que
   // ni su cuota ni sus cobros confirmados afectan la caja (evita restarlas dos veces).
-  const idsDD = idsDescuento(deudasTodas);
+  // idsDescuentoExtra: ids de TODAS las deudas de descuento directo (incluye saldadas, que ya no vienen en `deudas`).
+  const idsDD = new Set([...idsDescuento(deudasTodas), ...(idsDescuentoExtra || [])]);
   const fijosDD = new Set(gastosFijosTodos
     .filter((g) => g.deuda_id != null && idsDD.has(Number(g.deuda_id))).map((g) => Number(g.id)));
   const gastosFijos = fijosQueCuentanEnCaja(gastosFijosTodos, idsDD);
