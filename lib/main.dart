@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'theme/app_theme.dart';
 import 'login_screen.dart';
 import 'home_shell.dart';
+import 'services/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/notification_service.dart';
 import 'services/cache_service.dart';
@@ -13,6 +13,8 @@ import 'services/theme_pref.dart';
 // RouteObserver global: permite que VentaDetalle detecte cuando vuelve al foco
 // (didPopNext) y recargue datos — fix Bug 1 (cobrado desde calendario no actualizaba).
 final RouteObserver<ModalRoute<void>> routeObserver = RouteObserver<ModalRoute<void>>();
+
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +29,19 @@ void main() async {
     statusBarColor: Colors.transparent,
     statusBarIconBrightness: Brightness.light,
   ));
+
+  // Sesión vencida y no renovable → volver al login una sola vez.
+  var saliendo = false;
+  ApiClient.onSessionExpired = () async {
+    if (saliendo) return;
+    saliendo = true;
+    await AuthService.signOut();
+    navigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
+      (_) => false,
+    );
+    saliendo = false;
+  };
 
   runApp(const MyApp());
 }
@@ -43,6 +58,7 @@ class MyApp extends StatelessWidget {
         title: 'Salarying',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.theme,
+        navigatorKey: navigatorKey,
         navigatorObservers: [routeObserver],
         home: const _AuthGate(),
       ),
@@ -64,11 +80,11 @@ class _AuthGate extends StatefulWidget {
 class _AuthGateState extends State<_AuthGate> {
   // Cacheado: así un rebuild por cambio de tema NO re-dispara el silent sign-in
   // (evita el splash y preserva la navegación al cambiar claro/oscuro).
-  late final Future<GoogleSignInAccount?> _future = AuthService.silentSignIn();
+  late final Future<AuthUser?> _future = AuthService.silentSignIn();
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<GoogleSignInAccount?>(
+    return FutureBuilder<AuthUser?>(
       future: _future,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
@@ -77,7 +93,7 @@ class _AuthGateState extends State<_AuthGate> {
         final account = snapshot.data;
         if (account != null) {
           return HomeShell(
-            firebaseUid: account.email!,
+            firebaseUid: account.email,
             displayName: account.displayName,
             photoUrl: account.photoUrl,
           );

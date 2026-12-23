@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'theme/app_theme.dart';
 import 'home_shell.dart';
@@ -18,22 +17,15 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   bool _loading = false;
-  final _emailCtrl = TextEditingController();
 
-  @override
-  void dispose() {
-    _emailCtrl.dispose();
-    super.dispose();
-  }
-
-  void _navegarConUid(String email, {String? displayName}) {
+  void _navegarConUid(String email, {String? displayName, String? photoUrl}) {
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
         builder: (_) => HomeShell(
           firebaseUid: email.trim().toLowerCase(),
           displayName: displayName,
-          photoUrl: null,
+          photoUrl: photoUrl,
         ),
       ),
     );
@@ -44,7 +36,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final account = await AuthService.signIn();
       if (!mounted) return;
-      if (account != null) _navegarConUid(account.email, displayName: account.displayName);
+      if (account != null) _navegarConUid(account.email, displayName: account.displayName, photoUrl: account.photoUrl);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -53,17 +45,6 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
-  }
-
-  void _signInWithEmail() {
-    final email = _emailCtrl.text.trim().toLowerCase();
-    if (email.isEmpty || !email.contains('@')) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Ingresa un email válido')),
-      );
-      return;
-    }
-    _navegarConUid(email);
   }
 
   @override
@@ -101,52 +82,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
                 if (_loading)
                   const Center(child: CircularProgressIndicator(color: AppTheme.primary))
-                else if (kIsWeb)
-                  // ── WEB: campo de email ────────────────────────────────────
-                  Column(children: [
-                    TextField(
-                      controller: _emailCtrl,
-                      keyboardType: TextInputType.emailAddress,
-                      autofocus: true,
-                      style: TextStyle(color: AppTheme.textPrimary),
-                      decoration: InputDecoration(
-                        labelText: 'Tu email de Gmail',
-                        hintText: 'ejemplo@gmail.com',
-                        prefixIcon: Icon(Icons.email_outlined,
-                            color: AppTheme.textSecondary),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide(color: AppTheme.border),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide(color: AppTheme.border),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: const BorderSide(color: AppTheme.primary, width: 1.5),
-                        ),
-                      ),
-                      onSubmitted: (_) => _signInWithEmail(),
-                    ),
-                    const SizedBox(height: 14),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: _signInWithEmail,
-                        child: const Text('Entrar', style: TextStyle(fontSize: 16)),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Usa el mismo email con el que iniciaste sesión en la app móvil',
-                      style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
-                      textAlign: TextAlign.center,
-                    ),
-                  ])
                 else
-                  // ── MÓVIL: Google Sign-In ──────────────────────────────────
+                  // ── Google Sign-In (web y móvil) ───────────────────────────
                   Column(children: [
                     SizedBox(
                       width: double.infinity,

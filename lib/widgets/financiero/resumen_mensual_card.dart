@@ -31,6 +31,7 @@ class ResumenMensualCard extends StatelessWidget {
     final real = _monto('disponible_real');
     final proyectado = _monto('disponible_proyectado');
     final color = proyectado < 0 ? AppTheme.danger : AppTheme.success;
+    final esEstimado = resumen['ingreso_es_estimado'] == true;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(18),
@@ -42,7 +43,7 @@ class ResumenMensualCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Disponible tras pagos',
+          Text(esEstimado ? 'Disponible tras pagos (estimado)' : 'Disponible tras pagos',
               style: TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
           const SizedBox(height: 4),
           Text(Money.fmt(real),
@@ -51,9 +52,9 @@ class ResumenMensualCard extends StatelessWidget {
                   fontSize: 30,
                   fontWeight: FontWeight.w800)),
           const SizedBox(height: 12),
-          _fila('Ingreso de referencia', _monto('ingreso_real')),
-          if (resumen['ingreso_es_estimado'] == true)
-            Text('Se está usando el ingreso estimado del mes.',
+          _fila(esEstimado ? 'Ingreso esperado (aún no cobrado)' : 'Ingreso cobrado', _monto('ingreso_real')),
+          if (esEstimado)
+            Text('Aún no registras tu cobro: calculamos con lo que esperas recibir. Cuando cobres, regístralo abajo y los números pasan a ser reales.',
                 style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
           _fila('Gastos pagados', _monto('gastos_pagados')),
           _fila('Gastos registrados sin pagar', _monto('gastos_pendientes')),

@@ -9,10 +9,16 @@ const { _logInfo } = require('../lib/logger');
 
 // Helper: recalcula ingreso_real del mes = salario base + suma de ingresos extra
 async function _recalcularIngresoRealMes(firebase_uid, anio, mes) {
-  const [[income]] = await db.execute(
-    `SELECT ingreso_neto_mensual FROM user_income WHERE firebase_uid = ?`, [firebase_uid]
+  // Base = salario efectivamente cobrado (NULL = aún solo esperado → no cuenta como ingreso real)
+  const [[mf]] = await db.execute(
+    `SELECT salario_cobrado, ingreso_estimado FROM meses_financieros WHERE firebase_uid = ? AND anio = ? AND mes = ?`,
+    [firebase_uid, anio, mes]
   );
-  const base = income ? Number(income.ingreso_neto_mensual) : 0;
+  if (!mf) return; // el mes aún no existe
+  // ingreso_real es la referencia de ingreso del mes para los demás cálculos: salario cobrado
+  // (o, mientras no se registre, el esperado) + extras reales. El carácter "esperado" lo marca
+  // salario_cobrado = NULL (ver ingreso_es_estimado en GET /user/meses/:anio/:mes).
+  const base = mf.salario_cobrado != null ? Number(mf.salario_cobrado) : Number(mf.ingreso_estimado || 0);
   const [[extra]] = await db.execute(
     `SELECT COALESCE(SUM(monto), 0) AS total FROM registros_ingreso
      WHERE firebase_uid = ? AND anio = ? AND mes = ?`,

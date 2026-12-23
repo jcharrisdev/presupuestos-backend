@@ -17,13 +17,14 @@ function mockRecalculo({ meses }) {
   mockImpl = async (sql, params) => {
     if (sql.includes('FROM estado_financiero_anual WHERE')) return [[{ id: 1 }]];
     if (sql.includes('FROM user_income')) return [[{ ingreso_neto_mensual: '1000.00' }]];
+    if (sql.includes('descuento_directo = 1')) return [[]];
     if (sql.includes('FROM user_gastos_fijos WHERE')) return [[]];
     if (sql.includes('FROM deudas d')) return [[]];
     if (sql.includes('FROM gastos_variables_base WHERE')) return [[]];
     if (sql.includes('UPDATE estado_financiero_anual')) return [{}];
     if (sql.includes('SELECT id, mes, estado FROM meses_financieros')) return [meses];
     if (sql.includes('FROM registros_ingreso')) return [[{ total: 0 }]];
-    if (sql.includes('UPDATE meses_financieros')) { updatesMesesFinancieros.push(params); return [{}]; }
+    if (sql.includes('UPDATE meses_financieros')) { updatesMesesFinancieros.push(params); updatesMesesFinancieros.sqls = (updatesMesesFinancieros.sqls || []).concat(sql); return [{}]; }
     throw new Error(`Consulta no esperada en el mock: ${sql}`);
   };
   return updatesMesesFinancieros;
@@ -88,4 +89,11 @@ test('con soloDesdeAqui=true: un año completo anterior siempre se protege, sin 
   const updates = mockRecalculo({ meses: anioAnteriorCompleto });
   await _recalcularEstimadosAnio('u1', 2025, { soloDesdeAqui: true, hoy: HOY });
   assert.equal(updates.length, 0, 'ningún mes de un año ya pasado debe reescribirse');
+});
+
+test('recalcular estimados NO marca el salario esperado como ingreso real (esperado ≠ recibido)', async () => {
+  const updates = mockRecalculo({ meses: MESES });
+  await _recalcularEstimadosAnio('u1', 2026, { hoy: HOY });
+  assert.ok(updates.sqls.length > 0);
+  for (const sql of updates.sqls) assert.ok(!/ingreso_real/.test(sql), 'el UPDATE no debe tocar ingreso_real');
 });

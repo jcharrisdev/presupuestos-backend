@@ -148,6 +148,8 @@ router.post('/deudas', async (req, res) => {
     // J2 — días de pago (pago quincenal): el form ya los enviaba, se agrega
     // la columna y se guardan de verdad.
     dia_pago = null, dia_pago_2 = null,
+    // Se descuenta de la planilla o del banco: ya está fuera del ingreso neto.
+    descuento_directo = 0,
   } = req.body;
   if (!firebase_uid || !nombre || monto_total == null || monto_pendiente == null)
     return res.status(400).json({ error: 'firebase_uid, nombre, monto_total y monto_pendiente son requeridos' });
@@ -161,12 +163,12 @@ router.post('/deudas', async (req, res) => {
          (firebase_uid, nombre, tipo, monto_total, monto_pendiente, tasa_interes,
           pago_minimo, fecha_proximo_pago, notas,
           es_letra, num_cuotas_total, num_cuotas_pagadas, cuota_fija, nombre_acreedor, fecha_inicio,
-          dia_pago, dia_pago_2)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          dia_pago, dia_pago_2, descuento_directo)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [firebase_uid, nombre, tipoFinal, monto_total, monto_pendiente, tasa_interes,
        pagoMinFinal, fecha_proximo_pago, notas,
        Number(es_letra), num_cuotas_total, Number(num_cuotas_pagadas), cuota_fija, nombre_acreedor, fecha_inicio,
-       dia_pago, dia_pago_2]
+       dia_pago, dia_pago_2, Number(descuento_directo) ? 1 : 0]
     );
     const [[created]] = await db.execute(`SELECT * FROM deudas WHERE id = ?`, [result.insertId]);
     res.status(201).json(_enriquecerDeuda(created));
@@ -186,7 +188,7 @@ router.put('/deudas/:id', async (req, res) => {
     firebase_uid, nombre, tipo, monto_total, monto_pendiente,
     tasa_interes, pago_minimo, fecha_proximo_pago, notas,
     es_letra, num_cuotas_total, num_cuotas_pagadas, cuota_fija, nombre_acreedor, fecha_inicio,
-    dia_pago, dia_pago_2,
+    dia_pago, dia_pago_2, descuento_directo,
   } = req.body;
   if (!firebase_uid) return res.status(400).json({ error: 'firebase_uid es requerido' });
   try {
@@ -207,6 +209,7 @@ router.put('/deudas/:id', async (req, res) => {
     if (fecha_inicio !== undefined)       { fields.push('fecha_inicio = ?');       vals.push(fecha_inicio); }
     if (dia_pago !== undefined)           { fields.push('dia_pago = ?');           vals.push(dia_pago); }
     if (dia_pago_2 !== undefined)         { fields.push('dia_pago_2 = ?');         vals.push(dia_pago_2); }
+    if (descuento_directo !== undefined)  { fields.push('descuento_directo = ?');  vals.push(Number(descuento_directo) ? 1 : 0); }
     if (fields.length === 0) return res.status(400).json({ error: 'Nada que actualizar' });
     vals.push(id, firebase_uid);
     const [result] = await db.execute(
@@ -216,6 +219,7 @@ router.put('/deudas/:id', async (req, res) => {
     const [[updated]] = await db.execute(`SELECT * FROM deudas WHERE id = ?`, [id]);
     res.json(_enriquecerDeuda(updated));
     _sincronizarEventosDeudas(firebase_uid).catch(() => {});
+    _recalcularEstimadosAnio(firebase_uid, new Date().getFullYear(), { soloDesdeAqui: true }).catch(() => {});
     _logInfo(`/deudas/${id}`, `Deuda editada: "${updated.nombre}" - pendiente $${Number(updated.monto_pendiente).toFixed(2)}`, firebase_uid);
   } catch (error) {
     console.error(error);
