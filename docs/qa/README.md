@@ -20,4 +20,4 @@ NODE_PATH=$(npm root -g) node docs/qa/journey1.js   # onboarding, gasto, descuen
 NODE_PATH=$(npm root -g) node docs/qa/journey2.js   # empezar de cero + restaurar
 NODE_PATH=$(npm root -g) node docs/qa/journey3.js   # escritorio, sesión vencida, sin conexión
 ```
-Los `.sh` son pruebas de API (aislamiento entre usuarios, descuento directo, esperado vs recibido). Nota: `lib.js` usa coordenadas de un viewport de 390×844.
+Los `.sh` son pruebas de API (aislamiento entre usuarios, descuento directo, esperado vs recibido, `api_hallazgos_revision.sh` = carrera de confirmaciones, deuda saldada, interruptor de seguimiento). Nota: `lib.js` usa coordenadas de un viewport de 390×844.

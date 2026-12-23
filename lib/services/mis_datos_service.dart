@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'api_client.dart';
+import 'cache_service.dart';
 
 /// Control de los datos propios: exportar, ver qué se borraría, empezar de cero y deshacer.
 class MisDatosService {
@@ -21,6 +22,8 @@ class MisDatosService {
     final res = await ApiClient.post('/user/reiniciar-datos', {'firebase_uid': uid, 'confirmacion': frase});
     final j = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) throw Exception(j['error'] ?? 'Error ${res.statusCode}');
+    // Los datos borrados no deben reaparecer desde la copia local (los servicios la usan si el servidor responde 404).
+    await CacheService.clearForUser(uid);
     return (j['borradas'] as num).toInt();
   }
 
@@ -28,5 +31,6 @@ class MisDatosService {
     final res = await ApiClient.post('/user/restaurar-respaldo', {'firebase_uid': uid});
     final j = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) throw Exception(j['error'] ?? 'Error ${res.statusCode}');
+    await CacheService.clearForUser(uid);
   }
 }

@@ -56,7 +56,10 @@ function cobrosPendientes(deudas, confirmados, hoy, ahora = new Date()) {
     if (Number(d.monto_pendiente) <= 0) continue;
     const dias = diasDeCobro(d);
     if (!dias.length) continue;
-    const toca = dias.filter((x) => x <= hoy.dia).length; // cuántos cobros ya debieron ocurrir
+    // Un día 30/31 en un mes más corto se cobra el último día del mes (igual que el calendario).
+    const ultimoDia = new Date(hoy.anio, hoy.mes, 0).getDate();
+    const diasMes = dias.map((x) => Math.min(x, ultimoDia));
+    const toca = diasMes.filter((x) => x <= hoy.dia).length; // cuántos cobros ya debieron ocurrir
     const hechos = (confirmados && confirmados.get(Number(d.id))) || 0;
     if (hechos >= toca) continue;
     if (d.cobro_pospuesto_hasta && new Date(d.cobro_pospuesto_hasta) > ahora) continue;
@@ -65,7 +68,7 @@ function cobrosPendientes(deudas, confirmados, hoy, ahora = new Date()) {
       deuda_id: Number(d.id),
       nombre: d.nombre,
       monto: dinero(Math.round(centavos(cuotaMes) / dias.length)),
-      dia_cobro: dias[hechos],
+      dia_cobro: diasMes[hechos],
       pospuesto: false,
     });
   }
@@ -94,10 +97,13 @@ function aplicarCobro({ saldo, tasaAnualPct = 0, pago, pagosPorMes = 1 }) {
   };
 }
 
-/** Ids (activas) con descuento directo del usuario. */
+/**
+ * Ids de TODAS las deudas con descuento directo del usuario, también las ya saldadas (activa = 0):
+ * sus cobros históricos siguen sin ser gasto de caja aunque la deuda ya no esté activa.
+ */
 async function cargarIdsDescuento(db, firebaseUid) {
   const [rows] = await db.execute(
-    'SELECT id FROM deudas WHERE firebase_uid = ? AND activa = 1 AND descuento_directo = 1',
+    'SELECT id FROM deudas WHERE firebase_uid = ? AND descuento_directo = 1',
     [firebaseUid]);
   return new Set(rows.map((r) => Number(r.id)));
 }

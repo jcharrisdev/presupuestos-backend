@@ -59,3 +59,23 @@ test('sin descuento directo se comporta como antes', () => {
   const r = calcularResumenMensual({ ingreso: 1500, registros: [], gastosFijos: [], deudas: [manual] });
   assert.strictEqual(r.compromisos_pendientes, 200);
 });
+
+test('cobro del día 30/31 en un mes corto se pide el último día del mes (febrero)', () => {
+  const d = { ...prestamo, dia_pago: 31, dia_pago_2: null, activa: 1, monto_pendiente: 5000 };
+  // 27 de febrero 2027 (28 días): todavía no toca
+  assert.strictEqual(C.cobrosPendientes([d], new Map(), { anio: 2027, mes: 2, dia: 27 }).length, 0);
+  // 28 de febrero: ya toca, y se muestra como día 28
+  const out = C.cobrosPendientes([d], new Map(), { anio: 2027, mes: 2, dia: 28 });
+  assert.strictEqual(out.length, 1);
+  assert.strictEqual(out[0].dia_cobro, 28);
+});
+
+test('una deuda saldada (activa=0) con descuento directo sigue fuera de la caja si se pasan sus ids', () => {
+  // La deuda ya no viene en `deudas` (está saldada) pero sus cobros confirmados siguen en registros.
+  const registros = [{ monto: 100, pagado: 1, origen_deuda_id: 1 }];
+  const sin = calcularResumenMensual({ ingreso: 1500, registros, gastosFijos: [], deudas: [] });
+  assert.strictEqual(sin.gastos_pagados, 100, 'sin los ids, el cobro se contaría como gasto (el bug)');
+  const con = calcularResumenMensual({ ingreso: 1500, registros, gastosFijos: [], deudas: [], idsDescuento: new Set([1]) });
+  assert.strictEqual(con.gastos_pagados, 0);
+  assert.strictEqual(con.disponible_real, 1500);
+});

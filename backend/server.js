@@ -828,6 +828,31 @@ pool.getConnection(async (err, conn) => {
     console.log('✅ Migración registros_ingreso OK');
   } catch (e) { if (!e.message.includes('already exists')) console.error('⚠️ registros_ingreso:', e.message); }
 
+  // Migración ÚNICA: conservar el salario ya registrado antes de existir `salario_cobrado`.
+  // Antes, PATCH /ingreso guardaba salario+extras en ingreso_real. Un mes cuyo ingreso_real
+  // (menos sus extras) difiere del estimado fue editado por el usuario → ese valor es su salario cobrado.
+  // Los meses donde coincide con el estimado eran solo el estimado "sellado" por un bug: se quedan
+  // como "esperado". Marcador en `migraciones_aplicadas` para no repetirla en cada arranque.
+  try {
+    await db.execute(`CREATE TABLE IF NOT EXISTS migraciones_aplicadas (
+      nombre VARCHAR(80) PRIMARY KEY, aplicada_en TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`);
+    const [yaHecha] = await db.execute(`SELECT nombre FROM migraciones_aplicadas WHERE nombre = 'salario_cobrado_desde_ingreso_real'`);
+    if (!yaHecha.length) {
+      const [r] = await db.execute(
+        `UPDATE meses_financieros mf
+            SET mf.salario_cobrado = GREATEST(mf.ingreso_real - COALESCE((
+                  SELECT SUM(ri.monto) FROM registros_ingreso ri
+                   WHERE ri.firebase_uid = mf.firebase_uid AND ri.anio = mf.anio AND ri.mes = mf.mes), 0), 0)
+          WHERE mf.salario_cobrado IS NULL AND mf.ingreso_real > 0
+            AND ABS((mf.ingreso_real - COALESCE((
+                  SELECT SUM(ri.monto) FROM registros_ingreso ri
+                   WHERE ri.firebase_uid = mf.firebase_uid AND ri.anio = mf.anio AND ri.mes = mf.mes), 0))
+                  - mf.ingreso_estimado) > 0.005`);
+      await db.execute(`INSERT IGNORE INTO migraciones_aplicadas (nombre) VALUES ('salario_cobrado_desde_ingreso_real')`);
+      console.log(`✅ Migración salario_cobrado desde ingreso_real OK (${r.affectedRows} meses)`);
+    }
+  } catch (e) { console.error('⚠️ migración salario_cobrado:', e.message); }
+
   // Migración: fuente_ingreso en registros_gasto (de qué ingreso salió este gasto)
   try {
     await db.execute(`ALTER TABLE registros_gasto ADD COLUMN fuente_ingreso VARCHAR(100) DEFAULT NULL`);
@@ -7240,7 +7265,7 @@ app.get('/user/meses/:anio/:mes', async (req, res) => {
     );
     // Solo contar deudas que aplican en este mes según mes_inicio_pago
     const deudasDelMes = deudasActivas.filter(d => Number(d.mes_inicio_pago || 1) <= Number(mes));
-    const idsDD = idsDescuento(deudasDelMes);
+    const idsDD = await cargarIdsDescuento(db, firebase_uid); // incluye deudas ya saldadas
     const totalCuotasDeudas = deudasQueCuentanEnCaja(deudasDelMes, idsDD).reduce((s, d) => {
       return s + (d.es_letra ? Number(d.cuota_fija || 0) : Number(d.pago_minimo || 0));
     }, 0);
@@ -7327,6 +7352,7 @@ app.get('/user/meses/:anio/:mes', async (req, res) => {
       gastosFijos: gastosFijosPerfil,
       deudas: deudasDelMes,
       eventos: eventosDelMes,
+      idsDescuento: idsDD,
     });
 
     const hormigaRegistros = registros.filter(r => r.es_hormiga == 1);
