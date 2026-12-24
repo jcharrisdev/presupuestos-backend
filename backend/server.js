@@ -2002,6 +2002,10 @@ app.post('/produccion/:id/items', async (req, res) => {
   if (!precioUnitario || precioUnitario <= 0)
     return res.status(400).json({ error: 'Se requiere precio_unitario o precio_total_paquete' });
   try {
+    const [[presupuesto]] = await db.execute(
+      `SELECT id FROM presupuestos_produccion WHERE id = ? AND firebase_uid = ?`, [id, firebase_uid]
+    );
+    if (!presupuesto) return res.status(404).json({ error: 'Presupuesto de producción no encontrado' });
     const [result] = await db.execute(
       `INSERT INTO items_produccion (presupuesto_produccion_id, firebase_uid, nombre, cantidad, precio_unitario, precio_total_paquete, cantidad_usada)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -2381,6 +2385,13 @@ app.put('/cobros/:id/cobrar', async (req, res) => {
   const { monto_cobrado, firebase_uid } = req.body;
   if (!monto_cobrado || !firebase_uid) return res.status(400).json({ error: 'Datos incompletos' });
   try {
+    // Solo el dueño del cobro puede marcarlo, y solo se toca su propio evento de calendario
+    const [[cobro]] = await db.execute(
+      `SELECT calendario_evento_id FROM cobros_clientes WHERE id = ? AND firebase_uid = ?`,
+      [id, firebase_uid]
+    );
+    if (!cobro) return res.status(404).json({ error: 'Cobro no encontrado' });
+
     await db.execute(
       `UPDATE cobros_clientes
        SET estado = 'cobrado', monto_cobrado = ?, fecha_cobrado = NOW()
@@ -2389,13 +2400,10 @@ app.put('/cobros/:id/cobrar', async (req, res) => {
     );
 
     // Actualizamos el evento del calendario si existe
-    const [[cobro]] = await db.execute(
-      `SELECT calendario_evento_id FROM cobros_clientes WHERE id = ?`, [id]
-    );
-    if (cobro?.calendario_evento_id) {
+    if (cobro.calendario_evento_id) {
       await db.execute(
-        `UPDATE calendario_eventos SET estado = 'pagado' WHERE id = ?`,
-        [cobro.calendario_evento_id]
+        `UPDATE calendario_eventos SET estado = 'pagado' WHERE id = ? AND firebase_uid = ?`,
+        [cobro.calendario_evento_id, firebase_uid]
       );
     }
 
@@ -2416,15 +2424,18 @@ app.delete('/cobros/:id', async (req, res) => {
   if (!firebase_uid) return res.status(400).json({ error: 'firebase_uid requerido' });
   try {
     const [[cobro]] = await db.execute(
-      `SELECT calendario_evento_id FROM cobros_clientes WHERE id = ?`, [id]
+      `SELECT calendario_evento_id FROM cobros_clientes WHERE id = ? AND firebase_uid = ?`,
+      [id, firebase_uid]
     );
+    if (!cobro) return res.status(404).json({ error: 'Cobro no encontrado' });
     await db.execute(
       `DELETE FROM cobros_clientes WHERE id = ? AND firebase_uid = ?`, [id, firebase_uid]
     );
-    // Limpiamos el evento del calendario vinculado
-    if (cobro?.calendario_evento_id) {
+    // Limpiamos el evento del calendario vinculado (solo si es del mismo usuario)
+    if (cobro.calendario_evento_id) {
       await db.execute(
-        `DELETE FROM calendario_eventos WHERE id = ?`, [cobro.calendario_evento_id]
+        `DELETE FROM calendario_eventos WHERE id = ? AND firebase_uid = ?`,
+        [cobro.calendario_evento_id, firebase_uid]
       );
     }
     res.json({ message: 'Cobro eliminado' });
@@ -3159,13 +3170,26 @@ app.post('/cobros/:id/items', async (req, res) => {
   const conn = await db.getConnection();
   await conn.beginTransaction();
   try {
+    // El cobro debe pertenecer al usuario
+    const [[cobroPropio]] = await conn.execute(
+      `SELECT id FROM cobros_clientes WHERE id = ? AND firebase_uid = ?`, [id, firebase_uid]
+    );
+    if (!cobroPropio) {
+      await conn.rollback();
+      conn.release();
+      return res.status(404).json({ error: 'Cobro no encontrado' });
+    }
+
     let desc = descripcion;
     let precio = Number(precio_unitario);
 
-    // Si viene variante_id, usar su nombre y precio actual como snapshot
+    // Si viene variante_id, usar su nombre y precio actual como snapshot (solo variantes propias)
     if (variante_id) {
       const [[variante]] = await conn.execute(
-        `SELECT nombre, precio FROM variantes_producto WHERE id = ?`, [variante_id]
+        `SELECT vp.nombre, vp.precio FROM variantes_producto vp
+         JOIN productos p ON p.id = vp.producto_id
+         WHERE vp.id = ? AND p.firebase_uid = ?`,
+        [variante_id, firebase_uid]
       );
       if (!variante) {
         await conn.rollback();
@@ -4474,6 +4498,18 @@ app.delete('/jobs/:id', async (req, res) => {
   }
 });
 
+/**
+ * Devuelve el trabajo :id solo si pertenece al usuario autenticado; si no, null.
+ * Las rutas hijas de /jobs/:id lo usan antes de leer o escribir, para que nadie
+ * pueda tocar pagos, gastos o colaboradores de un trabajo ajeno adivinando el id.
+ */
+async function jobDelUsuario(jobId, firebaseUid) {
+  const [[job]] = await db.execute(
+    'SELECT id, monto_total FROM jobs WHERE id = ? AND firebase_uid = ?', [jobId, firebaseUid]
+  );
+  return job || null;
+}
+
 // POST /jobs/:id/team-members — agregar colaborador
 app.post('/jobs/:id/team-members', async (req, res) => {
   const { firebase_uid, nombre, tipo_compensacion, monto_acordado, porcentaje, horas_trabajadas, tarifa_hora } = req.body;
@@ -4481,6 +4517,7 @@ app.post('/jobs/:id/team-members', async (req, res) => {
     return res.status(400).json({ error: 'firebase_uid, nombre y tipo_compensacion son requeridos' });
   }
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
     // Validar que la suma de porcentajes de colaboradores no supere el 100%
     if (tipo_compensacion === 'porcentual') {
       const pct = parseFloat(porcentaje) || 0;
@@ -4518,6 +4555,7 @@ app.delete('/jobs/:id/team-members/:mid', async (req, res) => {
   const { firebase_uid } = req.query;
   if (!firebase_uid) return res.status(400).json({ error: 'firebase_uid requerido' });
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
     await db.execute('DELETE FROM job_team_members WHERE id = ? AND job_id = ?', [req.params.mid, req.params.id]);
     res.json({ ok: true });
   } catch (err) {
@@ -4530,6 +4568,7 @@ app.post('/jobs/:id/customer-payments', async (req, res) => {
   const { firebase_uid, monto, tipo, nota } = req.body;
   if (!firebase_uid || !monto) return res.status(400).json({ error: 'firebase_uid y monto son requeridos' });
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
     const [result] = await db.execute(
       `INSERT INTO customer_payments (job_id, firebase_uid, monto, tipo, nota) VALUES (?, ?, ?, ?, ?)`,
       [req.params.id, firebase_uid, monto, tipo || 'pago_parcial', nota || null]
@@ -4558,6 +4597,7 @@ app.delete('/jobs/:id/customer-payments/:pid', async (req, res) => {
   const { firebase_uid } = req.query;
   if (!firebase_uid) return res.status(400).json({ error: 'firebase_uid requerido' });
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
     await db.execute('DELETE FROM customer_payments WHERE id = ? AND job_id = ?', [req.params.pid, req.params.id]);
     res.json({ ok: true });
   } catch (err) {
@@ -4572,6 +4612,7 @@ app.post('/jobs/:id/expenses', async (req, res) => {
     return res.status(400).json({ error: 'firebase_uid, descripcion y monto son requeridos' });
   }
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
     const [result] = await db.execute(
       `INSERT INTO operational_expenses (job_id, firebase_uid, descripcion, monto, categoria) VALUES (?, ?, ?, ?, ?)`,
       [req.params.id, firebase_uid, descripcion, monto, categoria || null]
@@ -4592,6 +4633,7 @@ app.delete('/jobs/:id/expenses/:eid', async (req, res) => {
   const { firebase_uid } = req.query;
   if (!firebase_uid) return res.status(400).json({ error: 'firebase_uid requerido' });
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
     await db.execute('DELETE FROM operational_expenses WHERE id = ? AND job_id = ?', [req.params.eid, req.params.id]);
     res.json({ ok: true });
   } catch (err) {
@@ -4606,6 +4648,11 @@ app.post('/jobs/:id/team-member-payments', async (req, res) => {
     return res.status(400).json({ error: 'firebase_uid, team_member_id y monto son requeridos' });
   }
   try {
+    if (!(await jobDelUsuario(req.params.id, firebase_uid))) return res.status(404).json({ error: 'Trabajo no encontrado' });
+    const [[colaborador]] = await db.execute(
+      'SELECT id FROM job_team_members WHERE id = ? AND job_id = ?', [team_member_id, req.params.id]
+    );
+    if (!colaborador) return res.status(404).json({ error: 'Colaborador no encontrado en este trabajo' });
     // Calcular advertencia si el colaborador es porcentual y se supera lo acordado
     let advertencia = null;
     const [[miembro]] = await db.execute(
